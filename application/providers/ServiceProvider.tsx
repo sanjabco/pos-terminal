@@ -12,7 +12,7 @@ export interface Service {
 
 interface ServiceContextType {
     selectedServices: Service[];
-    setSelectedServices: (services: Service[]) => void;
+    setSelectedServices: React.Dispatch<React.SetStateAction<Service[]>>;
     addService: (service: Service) => void;
     removeService: (serviceId: string) => void;
     clearServices: () => void;

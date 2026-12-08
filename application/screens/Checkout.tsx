@@ -30,6 +30,7 @@ import moment from 'moment-jalaali';
 import { quoteMenuProduct } from '../utils/menuPricing';
 
 interface LinePreview {
+  key: string;
   menuSelection?: MenuSelection;
   quantity?: number;
   lineId: number;
@@ -363,7 +364,7 @@ function Checkout({ navigation }: { navigation: any }): React.JSX.Element {
       return;
     }
     const allLinesHaveCashback = selectedServices.every((service) =>
-      activeCashbacks.some((cb: any) => Number(cb.lineId) === Number(service.id)),
+      activeCashbacks.some((cb: any) => Number(cb.lineId) === parseInt(service.id, 10)),
     );
     if (allLinesHaveCashback) {
       setSelectedDiscountId(null);
@@ -404,6 +405,7 @@ function Checkout({ navigation }: { navigation: any }): React.JSX.Element {
         : 0;
     const shouldApplyDiscount = applyDiscount;
     let remainingFixedDiscount = selectedDiscount ? discountFixedOf(selectedDiscount) : 0;
+    const creditByLine = new Map<number, number>();
 
     return servicesWithPrices.map((service) => {
       const price = parseAmount(service.amount);
@@ -421,15 +423,18 @@ function Checkout({ navigation }: { navigation: any }): React.JSX.Element {
         }
       }
       const adjustedPrice = Math.max(0, price - discountAmount);
-      const lineMaxUsage = applyOccasionCredit
-        ? adjustedPrice
-        : getLineMaxCreditRials(lineId, adjustedPrice);
+      const usedForLine = creditByLine.get(lineId) ?? 0;
+      const lineMaxUsage = menuBuilderEnabled
+        ? getLineMaxCreditRials(lineId, adjustedPrice + usedForLine) - usedForLine
+        : applyOccasionCredit ? adjustedPrice : getLineMaxCreditRials(lineId, adjustedPrice);
       const payFromCredit = remainingCredit > 0 && adjustedPrice > 0
         ? Math.min(adjustedPrice, remainingCredit, lineMaxUsage)
         : 0;
       remainingCredit -= payFromCredit;
+      creditByLine.set(lineId, usedForLine + payFromCredit);
       return {
         lineId,
+        key: service.id,
         lineTitle: service.title,
         quantity: service.quantity,
         menuSelection: service.menuSelection,
@@ -442,6 +447,7 @@ function Checkout({ navigation }: { navigation: any }): React.JSX.Element {
     });
   }, [
     selectedServices,
+    menuBuilderEnabled,
     applyWalletCredit,
     applyOccasionCredit,
     occasionCreditAmount,
@@ -461,16 +467,15 @@ function Checkout({ navigation }: { navigation: any }): React.JSX.Element {
   const totalAfterDiscount = linePreviews.reduce((sum, p) => sum + p.adjustedPrice, 0);
 
   const maxCreditUsage = useMemo(() => {
-    const servicesWithPrices = getServicesWithPrices();
-    const maxUsagePerLine = servicesWithPrices.map((service) => {
-      const price = parseAmount(service.amount);
+    const lineTotals = new Map<number, { lineTitle: string; price: number }>();
+    for (const service of getServicesWithPrices()) {
       const lineId = parseInt(service.id, 10);
-      return {
-        lineId,
-        lineTitle: service.title,
-        maxUsage: getLineMaxCreditRials(lineId, price),
-      };
-    });
+      const price = (lineTotals.get(lineId)?.price ?? 0) + parseAmount(service.amount);
+      lineTotals.set(lineId, { lineTitle: service.title, price });
+    }
+    const maxUsagePerLine = [...lineTotals].map(([lineId, { lineTitle, price }]) => ({
+      lineId, lineTitle, maxUsage: getLineMaxCreditRials(lineId, price),
+    }));
     const totalMaxUsage = maxUsagePerLine.reduce((sum, item) => sum + item.maxUsage, 0);
     return { totalMaxUsage, maxUsagePerLine };
   }, [selectedServices, linesData]);
@@ -493,7 +498,7 @@ function Checkout({ navigation }: { navigation: any }): React.JSX.Element {
           phoneNumber: englishPhoneNumber,
           branchId,
           amount: totalAfterDiscount,
-          lineIds: linePreviews.map((p) => p.lineId).filter((id) => id > 0),
+          lineIds: [...new Set(linePreviews.map((p) => p.lineId).filter((id) => id > 0))],
         });
         if (cancelled) return;
         const payload = response?.Data || (response as any)?.data || {};
@@ -770,11 +775,11 @@ function Checkout({ navigation }: { navigation: any }): React.JSX.Element {
   };
 
   return (
-    <View style={styles.container}>
+    <View style={[styles.container, menuBuilderEnabled && styles.menuBackground]}>
       <PosTopBar title="ثبت خرید" onBack={() => navigation.goBack()} />
 
       <KeyboardAwareScrollView
-        style={styles.contentArea}
+        style={[styles.contentArea, menuBuilderEnabled && styles.menuBackground]}
         contentContainerStyle={styles.scrollContent}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
@@ -784,7 +789,7 @@ function Checkout({ navigation }: { navigation: any }): React.JSX.Element {
         {menuBuilderEnabled && (
           <View style={styles.orderFields}>
             {linePreviews.filter(item => item.menuSelection?.choiceTitles?.length).map(item => (
-              <Text key={item.lineId} style={styles.orderOptionText}>
+              <Text key={item.key} style={styles.orderOptionText}>
                 {item.lineTitle} · {item.menuSelection?.choiceTitles?.join('، ')}
               </Text>
             ))}
@@ -1071,6 +1076,7 @@ function Checkout({ navigation }: { navigation: any }): React.JSX.Element {
 }
 
 const styles = StyleSheet.create({
+  menuBackground: { backgroundColor: '#FBF6EE' },
   orderFields: { gap: 8, marginBottom: 16 },
   orderOptions: { flexDirection: 'row-reverse', flexWrap: 'wrap', gap: 8 },
   orderOption: { paddingHorizontal: 14, paddingVertical: 10, borderRadius: 8, borderWidth: 1, borderColor: colors.inkSoft },
